@@ -34,7 +34,7 @@ export async function personView(page, { id, up, refresh }) {
       avatar(p.name, p.is_me ? 'lg me' : 'lg'),
       h('div', { class: 'grow' },
         h('div', { class: 'title-line' },
-          h('h1', { class: 'morph-dst' }, p.name),
+          h('h1', null, p.name),
           p.is_me ? h('span', { class: 'me-tag' }, '나') : null),
         h('p', { class: 'sub' }, p.is_me
           ? phrases('연락이 안 될 때', '가족이 전화해 볼 분들이에요')

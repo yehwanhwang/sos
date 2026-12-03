@@ -527,6 +527,8 @@ h2,
 
 .card.quiet .row-title {
   font-size: 1.0625rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
 
 .card.quiet .avatar {
@@ -1690,15 +1692,7 @@ body.busy::after {
   }
 }
 
-/* 화면 전환: 깊이 들어갈 때는 오른쪽에서, 돌아올 때는 왼쪽에서. 누른 이름은 제목 자리로 옮겨 간다. */
-.morph-src,
-.morph-dst {
-  view-transition-name: title;
-}
-
-.morph-dst {
-  width: fit-content;
-}
+/* 화면 전환: 깊이 들어갈 때는 오른쪽에서, 돌아올 때는 왼쪽에서. 화면이 통째로 움직이고, 이름만 따로 날아가지 않는다. */
 
 ::view-transition-old(root),
 ::view-transition-new(root) {
@@ -1720,11 +1714,6 @@ html[data-nav='back']::view-transition-old(root) {
 
 html[data-nav='back']::view-transition-new(root) {
   animation: vt-in-left 0.34s var(--ease) both;
-}
-
-::view-transition-group(title) {
-  animation-duration: 0.38s;
-  animation-timing-function: var(--ease);
 }
 
 @keyframes vt-in-right {

@@ -10,16 +10,10 @@ import { h, fill, icon, avatar, phrases, sheet, run, toast, fmtDateTime } from '
 import { checkedText, names } from '../model.js';
 import { row, addRow } from './forms.js';
 
-export async function homeView(page, { home, from, refresh }) {
+export async function homeView(page, { home, refresh }) {
   const { me, people, requests, waiting, season } = home;
   const openLinks = home.open_links || 0;
   const connected = people.length > 0;
-  // 방금 보고 돌아온 사람의 줄: 제목이 이 줄의 이름으로 돌아온다
-  const cameFrom = /^\/p\/([0-9a-f-]{36})$/.exec(from || '')?.[1];
-  const mark = (el, id) => {
-    if (id === cameFrom) el.querySelector('[data-morph-title]')?.classList.add('morph-src');
-    return el;
-  };
 
   // ── 받아 줄 사람(내 링크를 누른 사람) ──
   const asking = requests.length
@@ -103,22 +97,22 @@ export async function homeView(page, { home, from, refresh }) {
       h('h2', { class: 'section-title' }, '가족', h('span', { class: 'count' }, ` ${people.length}`)),
       h('div', { class: 'card' },
         h('ul', { class: 'list', 'aria-label': '연결된 가족' },
-          people.map((p) => h('li', null, mark(row({
-            href: `#/p/${p.id}`, lead: avatar(p.name), title: p.name, morph: true, cls: 'person',
+          people.map((p) => h('li', null, row({
+            href: `#/p/${p.id}`, lead: avatar(p.name), title: p.name, cls: 'person',
             sub: p.count ? h('span', { class: p.checked.stale ? 'stale' : null }, checkedText(p.checked)) : '아직 비어 있어요',
             trail: p.count ? `${p.count}명` : null,
-          }), p.id))),
+          }))),
           h('li', null, addRow('가족 연결하기', '#/connect', openLinks ? `보낸 링크 ${openLinks}개가 열려 있어요` : '')))))
     : null;
 
-  // ── 내 비상연락처(비어 있으면 준비 카드의 '내 비상연락처 넣기'가 대신한다). 가족 줄과 같은 짜임이고, 한 단계 낮춰 그린다 ──
+  // ── 내 비상연락처(비어 있으면 준비 카드의 '내 비상연락처 넣기'가 대신한다). 가족 줄과 같은 짜임, 같은 크기다(카드만 바탕 없이) ──
   const mine = me.count
     ? h('section', { class: 'section' },
       h('h2', { class: 'section-title' }, '내 비상연락처'),
-      h('div', { class: 'card quiet' }, h('ul', { class: 'list' }, h('li', null, mark(row({
-        href: `#/p/${me.id}`, lead: avatar(me.name, 'me'), title: me.name, morph: true,
+      h('div', { class: 'card quiet' }, h('ul', { class: 'list' }, h('li', null, row({
+        href: `#/p/${me.id}`, lead: avatar(me.name, 'me'), title: me.name, cls: 'person',
         sub: checkedText(me.checked), trail: `${me.count}명`,
-      }), me.id)))))
+      })))))
     : null;
 
   fill(page,

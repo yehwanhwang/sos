@@ -19,20 +19,19 @@ export function backLink(label, parent, up) {
 
 /**
  * 목록의 한 줄. href 가 있으면 링크, onclick 이 있으면 버튼.
- * morph: 누르면 이 줄의 제목이 다음 화면의 제목으로 옮겨 간다(main.js).
  */
-export function row({ href, onclick, lead = null, title, sub = '', trail = null, chevron = true, morph = false, cls = '' }) {
+export function row({ href, onclick, lead = null, title, sub = '', trail = null, chevron = true, cls = '' }) {
   const body = [
     lead,
     h('span', { class: 'row-text' },
-      h('span', { class: 'row-title', 'data-morph-title': morph ? '' : null }, title),
+      h('span', { class: 'row-title' }, title),
       sub ? h('span', { class: 'row-sub' }, sub) : null),
     trail ? h('span', { class: 'row-trail' }, trail) : null,
     chevron ? icon('chevron', 'chev') : null,
   ];
   const cl = `row ${cls}`.trim();
   return href
-    ? h('a', { class: cl, href, 'data-morph': morph ? '' : null }, body)
+    ? h('a', { class: cl, href }, body)
     : h('button', { class: cl, type: 'button', onclick }, body);
 }
 

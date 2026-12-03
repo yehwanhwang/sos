@@ -193,9 +193,6 @@ async function show(view, props = {}, name = currentPath(), scrollY = 0) {
   const t = document.startViewTransition(swap);
   // 전환이 건너뛰어져도(다른 전환이 시작됐거나 탭이 숨겨졌을 때) 화면은 이미 바뀌어 있다.
   t.ready.catch(() => {});
-  t.finished.catch(() => {}).then(() => {
-    for (const el of root.querySelectorAll('.morph-src')) el.classList.remove('morph-src');
-  });
   await t.updateCallbackDone.catch(() => {});
 }
 
@@ -389,13 +386,6 @@ async function boot() {
     if (/^#j=/.test(location.hash)) captureInvite(); // 앱이 열린 탭에서 초대 링크를 연 경우
     closeAllSheets();
     route();
-  });
-  // 누른 사람의 이름이 다음 화면의 제목으로 옮겨 가도록 표시해 둔다(화면 전환이 되는 브라우저에서만 보인다).
-  root.addEventListener('click', (e) => {
-    const row = e.target.closest?.('[data-morph]');
-    if (!row) return;
-    for (const el of root.querySelectorAll('.morph-src')) el.classList.remove('morph-src');
-    row.querySelector('[data-morph-title]')?.classList.add('morph-src');
   });
   // 오래 다른 앱에 있다가 돌아오면 가족이 고친 내용을 다시 읽는다(시트를 열어 둔 동안은 두고).
   // 목록을 보는 화면에서만 한다. 넣기나 설정처럼 적는 화면을 다시 그리면 적던 것이 지워진다
