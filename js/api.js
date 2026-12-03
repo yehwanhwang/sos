@@ -88,7 +88,7 @@ globalThis.addEventListener?.('storage', (e) => {
 });
 
 /** 서버에 한 번 다녀온다. 실패하면 ApiError('코드') 를 던진다(코드 뒤의 :칸이름 은 detail 로). */
-async function post(body) {
+async function post(body, keepalive = false) {
   let res;
   try {
     res = await fetch(cfg().API_URL, {
@@ -98,6 +98,8 @@ async function post(body) {
       redirect: 'follow', // Apps Script 는 답을 다른 주소로 넘겨서 준다
       credentials: 'omit',
       cache: 'no-store',
+      // 뒤에서 보내는 저장: 화면을 닫아도 끝까지 간다. (테스트 도구가 가로채는 요청에서는 끌 수 있게 한다)
+      keepalive: keepalive && globalThis.FAMSOS_KEEPALIVE !== false,
     });
   } catch {
     throw new ApiError('network');
@@ -175,12 +177,17 @@ export async function signOut() {
 // ── 서버 함수 ────────────────────────────────────────────────────────────────────
 
 let writes = 0;
-/** 지금까지 바꾸는 함수를 부른 횟수. 화면이 들고 있는 첫 화면 정보가 낡았는지 아는 데 쓴다(main.js). */
+/**
+ * 지금까지 바꾸는 함수를 부른 횟수. 화면이 들고 있는 사본이 낡았는지 아는 데 쓴다(main.js, store.js).
+ * 부른 쪽이 사본을 이미 고쳐 둔 저장(opts.patched)은 세지 않는다.
+ */
 export const writeCount = () => writes;
 
 /**
  * 서버 함수를 부른다.
- * @param opts.anon 로그인 없이(초대 링크 미리 보기)
+ * @param opts.anon      로그인 없이(초대 링크 미리 보기)
+ * @param opts.patched   부른 쪽이 기기의 사본을 이미 고쳐 두었다(사본을 낡은 것으로 치지 않는다)
+ * @param opts.keepalive 화면을 닫아도 끝까지 보낸다(뒤에서 보내는 저장)
  */
 export async function rpc(fn, payload = {}, opts = {}) {
   const body = { fn, p: payload };
@@ -188,10 +195,10 @@ export async function rpc(fn, payload = {}, opts = {}) {
     if (!session) throw new ApiError('not_authenticated');
     body.token = session.token;
   }
-  if (!READS.has(fn)) writes += 1; // 실패해도 바뀌었을 수 있다고 본다(답만 못 받았을 수 있다)
+  if (!READS.has(fn) && !opts.patched) writes += 1; // 실패해도 바뀌었을 수 있다고 본다(답만 못 받았을 수 있다)
   try {
     try {
-      return await post(body);
+      return await post(body, !!opts.keepalive);
     } catch (e) {
       if (e.code !== 'network' || !READS.has(fn)) throw e;
       await new Promise((r) => setTimeout(r, 800));

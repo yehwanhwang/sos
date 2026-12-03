@@ -1,22 +1,39 @@
 // 점검: "이 분들 그대로인가요?" 설과 추석 알림의 버튼, 첫 화면의 점검 카드가 여기로 온다.
 // '그대로예요'를 누르면 확인한 날이 찍히고 가족에게 "2027년 설에 확인"처럼 보인다.
-import * as api from '../api.js';
-import { h, fill, icon, run, toast } from '../ui.js';
+// 누르면 화면을 먼저 바꾸고 서버에는 뒤에서 보낸다(실패하면 되돌리고 알린다).
+import { h, fill, icon, toast, errorText } from '../ui.js';
 import { formatPhone } from '../phone.js';
-import { checkedText } from '../model.js';
+import { checkedText, checkedNow, touchHome } from '../model.js';
 import { backLink, addRow } from './forms.js';
 
-export async function checkView(page, { home, up, go }) {
-  const p = await api.rpc('person_get', { id: home.me.id });
+export async function checkView(page, { home, up, go, data, quiet }) {
+  const p = await data.person(home.me.id, quiet);
   const n = p.contacts.length;
 
   const same = h('button', {
     class: 'btn tall block', type: 'button',
-    onclick: () => run(same, async () => {
-      const res = await api.rpc('check_done');
-      toast(`확인했어요. 가족에게 '${checkedText(res.checked)}'으로 보여요.`);
+    onclick: () => {
+      const before = { checked: p.checked, homeChecked: home.me.checked, season: home.season?.checked };
+      const checked = checkedNow(home.season);
+      data.patchPerson(p.id, (doc) => {
+        doc.checked = checked;
+      });
+      data.patchHome((hm) => touchHome(hm, checked));
+      toast(`확인했어요. 가족에게 '${checkedText(checked)}'으로 보여요.`);
       up('/');
-    }),
+      data.later('check_done', {}, {
+        failed: (e) => `확인을 저장하지 못했어요. 다시 눌러 주세요. ${errorText(e)}`,
+        undo: () => {
+          data.patchPerson(p.id, (doc) => {
+            doc.checked = before.checked;
+          });
+          data.patchHome((hm) => {
+            hm.me.checked = before.homeChecked;
+            if (hm.season) hm.season.checked = before.season;
+          });
+        },
+      });
+    },
   }, icon('check'), '그대로예요');
   const change = h('button', { class: 'btn soft block', type: 'button', onclick: () => go(`/p/${p.id}`) }, icon('pencil'), '고칠게요');
 

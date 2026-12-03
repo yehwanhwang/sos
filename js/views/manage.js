@@ -2,7 +2,7 @@
 // 화면에는 줄만 두고, 내보내기·나가기 같은 일은 줄을 눌러 열리는 창 안에 둔다(잘못 누르지 않게).
 import * as api from '../api.js';
 import { h, fill, icon, avatar, sheet, confirm, run, toast, fmtDay } from '../ui.js';
-import { inviteUrl, untilDay } from '../model.js';
+import { inviteUrl, untilDay, toneOf } from '../model.js';
 import { backLink, row, addRow, linkSheet, nameSheet } from './forms.js';
 
 /** 확인을 받은 다음 서버 함수를 부르는 버튼 */
@@ -25,15 +25,24 @@ const madeOn = (iso) => {
   return day === '오늘' || day === '어제' ? day : `${day}에`;
 };
 
-export async function manageView(page, { refresh, go, up }) {
-  const c = await api.rpc('connections');
+export async function manageView(page, { home, refresh, go, up, data, quiet }) {
+  const c = await data.connections(quiet);
   const me = c.me.name;
   const others = (x) => x.members.filter((m) => !m.me);
 
   const rename = () => nameSheet({
     title: '이름 바꾸기', label: '내 이름', value: me, hint: '연결된 가족 화면에 이 이름으로 보여요.',
     onSave: async (name, close) => {
-      await api.rpc('me_update', { name });
+      // 이름은 서버가 받은 다음에 바꾼다(받지 않는 이름이면 창 안에서 알린다). 받고 나면 기기의 사본에도 바로 적는다.
+      await api.rpc('me_update', { name }, { patched: true });
+      const now = name.replace(/\s+/g, ' ').trim();
+      data.patchHome((hm) => {
+        hm.me.name = now;
+      });
+      data.patchPerson(c.me.id, (doc) => {
+        doc.name = now;
+      });
+      data.drop('connections');
       close();
       refresh();
     },
@@ -58,7 +67,7 @@ export async function manageView(page, { refresh, go, up }) {
     const removePeople = () => sheet('내보내기', (closeInner) => [
       h('p', { class: 'muted' }, '내보낸 사람은 이 연결 사람들의 목록을 더 이상 보지 못해요.'),
       h('ul', { class: 'list in-sheet' }, rest.map((m) => h('li', null,
-        h('div', { class: 'row static' }, avatar(m.name), h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, m.name)),
+        h('div', { class: 'row static' }, avatar(m.name, toneOf(home, m.id)), h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, m.name)),
           actionButton('내보내기', 'btn soft small',
             { title: `${m.name}님을 내보낼까요?`, body: `${m.name}님은 이 연결 사람들의 목록을 더 이상 보지 못해요.`, confirmLabel: '내보내기', danger: true },
             async () => {
@@ -154,7 +163,7 @@ export async function manageView(page, { refresh, go, up }) {
       c.circles.map((x) => {
         const rest = others(x);
         return row({
-          onclick: () => circleSheet(x), lead: rest.length > 1 ? tile('group') : avatar(rest[0].name),
+          onclick: () => circleSheet(x), lead: rest.length > 1 ? tile('group') : avatar(rest[0].name, toneOf(home, rest[0].id)),
           title: rest.map((m) => m.name).join(', '),
           sub: rest.length > 1 ? `${rest.length + 1}명이 서로 봐요` : '둘이서 봐요',
         });

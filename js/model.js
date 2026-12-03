@@ -25,6 +25,15 @@ export function untilDay(iso) {
   return `${d.getMonth() + 1}월 ${d.getDate()}일`;
 }
 
+/**
+ * 가족 한 사람의 색('t1'~'t6'). 우리 가족 목록의 차례대로 돌아가며 준다(여섯 명까지는 서로 다르다).
+ * 우리 가족, 그 사람의 화면, 설정에서 같은 색이다. 가족 목록에 없는 사람(나, 기다리는 사람)은 색이 없다.
+ */
+export function toneOf(home, id) {
+  const i = id ? (home?.people || []).findIndex((p) => p.id === id) : -1;
+  return i < 0 ? '' : `t${(i % 6) + 1}`;
+}
+
 /** 확인한 날 → "2026년 추석에 확인", "11월 17일에 확인", "확인한 지 오래됐어요". checked = 서버의 checked_info */
 export function checkedText(checked, now = new Date()) {
   if (!checked?.at) return '확인한 적이 없어요';
@@ -33,6 +42,20 @@ export function checkedText(checked, now = new Date()) {
   const d = new Date(checked.at);
   const year = d.getFullYear() === now.getFullYear() ? '' : `${d.getFullYear()}년 `;
   return `${year}${d.getMonth() + 1}월 ${d.getDate()}일에 확인`;
+}
+
+/**
+ * 방금 확인했을 때의 checked(서버의 checked_info 와 같은 모양). 연락처를 넣거나 고쳐도 확인한 날이 오늘이 된다.
+ * 화면을 먼저 바꾸고 서버에는 뒤에서 보낼 때 쓴다. season = 첫 화면 정보의 season(명절 기간이 아니면 null)
+ */
+export const checkedNow = (season, now = new Date()) => ({
+  at: now.toISOString(), season: season ? `${season.year}년 ${season.name}` : null, stale: false,
+});
+
+/** 내 목록을 고쳤을 때 첫 화면 정보에 함께 반영할 것: 확인한 날, 명절 점검 카드 */
+export function touchHome(home, checked) {
+  home.me.checked = checked;
+  if (home.season) home.season.checked = true;
 }
 
 /** 확인 부탁 글(오래된 목록을 본 가족이 보낸다) */

@@ -6,18 +6,64 @@
 //  아이폰 카카오톡   사파리로 여는 버튼과 직접 적는 칸.
 //  어디서나          직접 적거나, 카톡으로 받은 "이름 010-…" 글을 이름 칸에 붙여 넣는다(둘로 나뉘어 들어간다).
 // 한 사람에 20명까지다. 남은 자리보다 많이 고르면 앞에서부터 남은 자리만큼만 넣는다.
-// 이 화면은 person_get 을 부르지 않는다(보기 기록을 남기지 않으려고). 이름과 지금 수는 첫 화면 정보에서 찾는다.
+// 이 화면은 서버를 기다리지 않고 열린다. 이름과 지금 수는 첫 화면 정보에서 찾는다.
+// 넣으면 화면과 기기의 사본에 먼저 넣고 서버에는 뒤에서 보낸다. 서버가 받지 않으면(인터넷, 이미 있는 번호) 되돌리고 알린다.
 // 다 넣으면 온 곳으로 돌아간다: 우리 가족의 '시작하기'에서 왔으면 우리 가족으로(다음 할 일이 거기에 있다), 내 목록에서 왔으면 내 목록으로.
-import * as api from '../api.js';
-import { h, fill, clear, icon, run, flash, toast, errorText } from '../ui.js';
+import { h, fill, icon, run, flash, toast, errorText } from '../ui.js';
 import { normalizePhone, formatPhone, extractContact } from '../phone.js';
 import { canPickContacts, pickContacts, isKakaoInApp, isIOS, isAndroid, hasContactAutofill, openExternalHref, openInChromeHref } from '../device.js';
-import { CONTACT_LIMIT } from '../model.js';
+import { CONTACT_LIMIT, checkedNow, touchHome } from '../model.js';
 import { backLink, tagPicker, field, fieldError, clearFieldErrors, phoneError, phoneInput } from './forms.js';
 
-export async function addView(page, { home, up, cameFrom }) {
+export async function addView(page, { home, up, cameFrom, data }) {
   const target = home.me;
   const id = target.id;
+  // 내 목록의 사본: 같은 번호가 이미 있는지 여기서 본다. 비어 있는 목록이면 지금 만들고, 아직 본 적이 없으면 뒤에서 읽어 둔다.
+  if (target.count === 0 && !data.peekPerson(id)) data.putPerson(id, { id, name: target.name, is_me: true, checked: target.checked, contacts: [], log: [] });
+  else data.warmPerson(id);
+  const has = (number) => !!data.peekPerson(id)?.contacts.some((c) => c.phone === number);
+  let seq = 0;
+
+  /**
+   * 화면과 사본에 먼저 넣고 서버에는 뒤에서 보낸다.
+   * @param gone 서버가 받지 않은 수만큼 불린다(이 화면의 '방금 넣은 분'과 남은 자리를 되돌리려고)
+   */
+  function addNow(items, gone = () => {}) {
+    const stamp = Date.now();
+    const rows = items.map((it) => ({ ...it, id: null, key: `new-${stamp}-${seq++}` }));
+    const keys = new Set(rows.map((r) => r.key));
+    data.patchPerson(id, (doc) => {
+      doc.contacts.push(...rows);
+      doc.checked = checkedNow(home.season);
+    });
+    data.patchHome((hm) => {
+      hm.me.count += rows.length;
+      touchHome(hm, checkedNow(hm.season));
+    });
+    const takeBack = (n) => {
+      if (n === rows.length) data.patchPerson(id, (doc) => {
+        doc.contacts = doc.contacts.filter((c) => !keys.has(c.key));
+      });
+      data.patchHome((hm) => {
+        hm.me.count = Math.max(0, hm.me.count - n);
+      });
+      gone(n);
+    };
+    const who = items.length === 1 ? `${items[0].name}님` : `고른 ${items.length}명`;
+    data.later('contacts_add', { items }, {
+      failed: (e) => `${who}을 넣지 못했어요. ${errorText(e)}`,
+      undo: () => takeBack(rows.length),
+    }).then((res) => {
+      if (!res) return;
+      const lost = items.length - res.added; // 서버에 이미 있던 번호(이 기기의 사본이 몰랐던 것)
+      if (lost > 0) {
+        takeBack(lost);
+        toast(items.length === 1 ? `${who}은 이미 넣은 번호라서 넣지 않았어요.` : `${lost}명은 이미 넣은 번호라서 넣지 않았어요.`, 6000);
+        data.redraw();
+      }
+      data.syncPerson(id); // 새로 넣은 분의 id 를 받아 온다(받아야 고칠 수 있다)
+    });
+  }
   const canPick = canPickContacts();
   // 고르기가 안 되는 폰에서 고를 수 있는 브라우저로 가는 길: 안드로이드는 크롬, 아이폰 카카오톡은 사파리
   const outside = canPick ? null
@@ -65,21 +111,25 @@ export async function addView(page, { home, up, cameFrom }) {
         toast('고른 분에게 저장된 전화번호가 없어요. 번호가 있는 분을 골라 주세요.');
         return;
       }
-      const items = usable.slice(0, room).map((c) => ({ name: c.name || formatPhone(c.phones[0]), phone: c.phones[0], tag: '' }));
-      const cut = usable.length - items.length;
-      let res;
-      try {
-        res = await api.rpc('contacts_add', { items });
-      } catch (e) {
-        toast(errorText(e));
-        return;
-      }
-      const said = [res.added ? `${res.added}명을 넣었어요.` : '고른 분은 모두 이미 넣었어요.'];
-      if (res.added && res.skipped) said.push(`${res.skipped}명은 이미 있어요.`);
+      // 이미 넣은 번호와, 고른 사람끼리 겹치는 번호는 뺀다
+      const seen = new Set();
+      const fresh = usable.filter((c) => {
+        const number = c.phones[0];
+        if (has(number) || seen.has(number)) return false;
+        seen.add(number);
+        return true;
+      });
+      const dup = usable.length - fresh.length;
+      const items = fresh.slice(0, room).map((c) => ({ name: c.name || formatPhone(c.phones[0]), phone: c.phones[0], tag: '' }));
+      const cut = fresh.length - items.length;
+      const said = [items.length ? `${items.length}명을 넣었어요.` : '고른 분은 모두 이미 넣었어요.'];
+      if (items.length && dup) said.push(`${dup}명은 이미 있어요.`);
       if (cut > 0) said.push(`${CONTACT_LIMIT}명까지라서 ${cut}명은 못 넣었어요.`);
       if (noNumber) said.push(`번호가 없는 ${noNumber}명은 뺐어요.`);
       toast(said.join(' '));
-      if (res.added) done();
+      if (!items.length) return;
+      addNow(items);
+      done();
     }),
   }, icon('contacts'), '폰 연락처에서 고르기');
 
@@ -99,6 +149,10 @@ export async function addView(page, { home, up, cameFrom }) {
   const err = h('p', { class: 'error', role: 'alert', hidden: true }); // 칸과 상관없는 오류(인터넷 등)는 '넣기' 바로 위에
   const addBtn = h('button', { class: canPick ? 'btn soft block' : 'btn block', type: 'submit' }, '넣기');
   const addedList = h('p', { class: 'added', hidden: true });
+  const showAdded = () => {
+    addedList.hidden = !added.length;
+    addedList.replaceChildren(h('b', null, '방금 넣은 분 '), added.map((a) => a.name).join(', '));
+  };
   const doneBtn = h('button', { class: 'btn soft block', type: 'button', onclick: done }, '다 됐어요');
 
   const form = h('form', {
@@ -114,35 +168,34 @@ export async function addView(page, { home, up, cameFrom }) {
         err.hidden = false;
         name.focus();
       };
-      if (!name.value.trim()) return fail('이름을 넣어 주세요.', name);
-      const number = normalizePhone(phone.value);
-      if (!number) return fail(phoneError(), phone);
-      run(addBtn, async () => {
-        let res;
-        try {
-          res = await api.rpc('contacts_add', { items: [{ name: name.value, phone: number, tag: tags.value() }] });
-        } catch (ex) {
-          return fail(errorText(ex));
-        }
-        if (res.skipped) return fail('이미 넣은 번호예요.', phone);
-        added.push(name.value.trim());
-        room -= 1;
-        flash(addBtn, '넣었어요'); // 알림 대신 누른 자리에서 알려 준다. 누가 들어갔는지는 아래 '방금 넣은 분'에 남는다
-        addedList.hidden = false;
-        addedList.replaceChildren(h('b', null, '방금 넣은 분 '), added.join(', '));
-        if (room <= 0) {
-          // 20명이 찼다: 더 넣을 칸을 치운다
-          manual.replaceChildren(fullCard(), addedList, doneBtn);
-          pickSection?.remove();
-          outsideCard?.remove();
-          return;
-        }
-        name.value = '';
-        phone.value = '';
-        tags = tagPicker('');
-        tagSlot.replaceChildren(tags.el);
-        name.focus();
+      const item = { name: name.value.replace(/\s+/g, ' ').trim(), phone: normalizePhone(phone.value), tag: tags.value() };
+      if (!item.name) return fail('이름을 넣어 주세요.', name);
+      if (!item.phone) return fail(phoneError(), phone);
+      if (has(item.phone)) return fail('이미 넣은 번호예요.', phone);
+      const entry = { name: item.name };
+      added.push(entry);
+      room -= 1;
+      addNow([item], () => {
+        // 서버가 받지 않았다: '방금 넣은 분'에서 빼고 자리를 돌려 놓는다
+        added.splice(added.indexOf(entry), 1);
+        room += 1;
+        showAdded();
       });
+      flash(addBtn, '넣었어요'); // 알림 대신 누른 자리에서 알려 준다. 누가 들어갔는지는 아래 '방금 넣은 분'에 남는다
+      showAdded();
+      if (room <= 0) {
+        // 20명이 찼다: 더 넣을 칸을 치운다
+        manual.replaceChildren(fullCard(), addedList, doneBtn);
+        pickSection?.remove();
+        outsideCard?.remove();
+        return undefined;
+      }
+      name.value = '';
+      phone.value = '';
+      tags = tagPicker('');
+      tagSlot.replaceChildren(tags.el);
+      name.focus();
+      return undefined;
     },
   },
   hasContactAutofill() && !canPick

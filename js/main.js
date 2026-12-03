@@ -9,10 +9,13 @@
 // 링크는 #j=<토큰>. 토큰은 주소에서 바로 지우고, 로그인을 다녀오는 동안 기기에 잠깐 둔다.
 // 링크를 보낸 사람이 화면을 열어 둔 동안에는 15초마다 새로 확인해서, 누가 누르면 곧 '들어오려고 해요'가 뜬다.
 //
-// 서버는 한 번 다녀오는 데 1~2초가 걸린다. 그래서 첫 화면 정보(home)를 화면을 옮길 때마다 다시 묻지 않는다:
-// 우리 가족 화면을 새로 열 때와 무언가를 바꾼 뒤에만 읽고, 다른 화면에서 돌아올 때는 들고 있던 것을 먼저 보여 준 다음
-// 뒤에서 새로 읽어 달라졌으면 다시 그린다. 링크로 열었을 때는 첫 화면 정보와 링크 정보를 함께 묻는다.
+// 서버는 한 번 다녀오는 데 1~3초가 걸린다. 그래서 기다리게 하지 않는다(store.js):
+//   읽기  첫 화면 정보(home)와 본 적이 있는 목록은 이 기기에 둔 사본으로 바로 그리고, 뒤에서 새로 읽어 달라졌으면 다시 그린다.
+//         처음 보는 목록과, 사본이 모르는 저장을 한 뒤에만 기다린다.
+//   쓰기  연락처 넣기·고치기·빼기와 확인은 화면과 사본을 먼저 바꾸고 서버에는 뒤에서 보낸다. 실패하면 되돌리고 알린다.
+// 링크로 열었을 때는 첫 화면 정보와 링크 정보를 함께 묻는다.
 import * as api from './api.js';
+import * as store from './store.js';
 import { h, clear, toast, errorText, closeAllSheets, takeSheetEntry } from './ui.js';
 import { welcomeView, startView, joinView, peekInvite } from './views/welcome.js';
 import { waysOut, isAndroid } from './device.js';
@@ -132,41 +135,200 @@ let shown = null; // 지금 그려진 화면의 경로(또는 'welcome' 같은 �
 const depth = (p) => (p?.startsWith('/') ? p.split('/').filter(Boolean).length : 0);
 const motionOk = () => typeof document.startViewTransition === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const ctx = { go, up, cameFrom, login, invite, refresh: () => route({ keepScroll: true }) };
-
-// ── 첫 화면 정보(home) ─────────────────────────────────────────────────────────────
-
-let lastHome = null;
-let homeWrites = -1; // lastHome 을 읽기 시작했을 때의 api.writeCount(). 그 뒤로 무언가 바꿨으면 낡은 것이다
-const homeFresh = () => !!lastHome && homeWrites === api.writeCount();
-/** 이 화면들은 첫 화면 정보의 수(연락처 수, 열어 둔 링크)를 쓴다. 낡았으면 새로 읽는다. 나머지는 들고 있는 것으로 충분하다. */
-const USES_HOME = new Set(['/', '/add', '/connect', '/check']);
-
-async function loadHome() {
-  const at = api.writeCount();
-  const home = await api.rpc('home');
-  lastHome = home;
-  homeWrites = at;
-  return home;
-}
-
-/** 들고 있던 것으로 우리 가족을 먼저 보여 줬다. 뒤에서 새로 읽어 달라졌으면 다시 그린다. */
-function revalidate() {
-  const before = lastHome;
-  loadHome().then((now) => {
-    if (JSON.stringify(now) === JSON.stringify(before)) return;
-    if (shown === '/' && !document.querySelector('.backdrop')) route({ keepScroll: true, cached: true });
-  }).catch(() => {
-    /* 다음에 화면을 열 때 다시 읽는다 */
-  });
-}
-
 // 화면 고르기는 한 번에 하나씩(불러오는 중에 주소가 또 바뀌어도 겹치지 않게).
 let routing = Promise.resolve();
 function route(opts = {}) {
   routing = routing.then(() => routeOnce(opts));
   return routing;
 }
+
+// ── 첫 화면 정보(home) ─────────────────────────────────────────────────────────────
+
+let lastHome = null;
+let homeWrites = -1; // lastHome 을 읽기 시작했을 때의 api.writeCount(). 그 뒤로 사본이 모르는 저장이 있었으면 낡은 것이다
+let unchecked = false; // 기기에서 꺼낸 것이고, 이번에 연 뒤로 아직 서버에 견주지 않았다
+const homeFresh = () => !!lastHome && homeWrites === api.writeCount();
+/** 이 화면들은 첫 화면 정보의 수(연락처 수, 열어 둔 링크)를 쓴다. 낡았으면 새로 읽는다. 나머지는 들고 있는 것으로 충분하다. */
+const USES_HOME = new Set(['/', '/add', '/connect', '/check']);
+const sheetOpen = () => !!document.querySelector('.backdrop');
+/** 창이 닫힐 때까지 기다린다(창을 보는 동안에는 뒤의 화면을 다시 그리지 않는다) */
+const noSheet = async () => {
+  while (sheetOpen()) await new Promise((r) => setTimeout(r, 150));
+};
+
+// 뒤에서 읽거나 보내는 일이 있는 동안 <html data-syncing>. 화면에는 아무것도 띄우지 않는다(이미 쓸 수 있는 화면이다).
+let background = 0;
+async function inBackground(job) {
+  background += 1;
+  document.documentElement.toggleAttribute('data-syncing', true);
+  try {
+    return await job();
+  } finally {
+    background -= 1;
+    if (!background) document.documentElement.removeAttribute('data-syncing');
+  }
+}
+
+function setHome(home, at) {
+  lastHome = home;
+  homeWrites = at;
+  unchecked = false;
+  if (home?.exists) store.putHome(home);
+  else store.wipe(); // 이름을 정하기 전이거나 다른 기기에서 지웠다
+}
+
+async function loadHome() {
+  await store.drained(); // 뒤에서 보내는 저장이 닿은 다음에 읽는다
+  const at = api.writeCount();
+  const home = await api.rpc('home');
+  setHome(home, at);
+  return home;
+}
+
+/** 들고 있던 것으로 먼저 보여 줬다. 뒤에서 새로 읽어 달라졌으면(우리 가족 화면이면) 다시 그린다. */
+let checkingHome = false;
+function revalidate() {
+  if (checkingHome) return;
+  checkingHome = true;
+  inBackground(async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await store.drained();
+      const before = lastHome;
+      const rev = store.revision();
+      const at = api.writeCount();
+      const now = await api.rpc('home');
+      if (store.revision() !== rev || lastHome !== before) continue; // 읽는 사이 이 기기에서 고쳤다: 다시 읽는다
+      setHome(now, at);
+      await routing;
+      if (!now.exists) return route();
+      if (JSON.stringify(now) === JSON.stringify(before)) return undefined;
+      await noSheet();
+      if (shown === '/' && lastHome === now) await route({ keepScroll: true, cached: true });
+      return undefined;
+    }
+    return undefined;
+  }).catch(() => {
+    /* 인터넷이 안 되면 들고 있는 것을 그대로 둔다. 다음에 화면을 열 때 다시 읽는다 */
+  }).finally(() => {
+    checkingHome = false;
+  });
+}
+
+// ── 목록과 설정(사본이 있으면 바로, 뒤에서 새로 읽기) ───────────────────────────────────
+
+/**
+ * 읽기. 쓸 만한 사본이 있으면 그것을 바로 돌려주고 뒤에서 새로 읽는다(달라졌으면 보고 있는 화면을 다시 그린다).
+ * 없거나, 사본이 모르는 저장을 한 뒤면 서버를 기다린다.
+ * @param quiet 방금 뒤에서 읽은 것으로 다시 그리는 중이다(또 읽지 않는다)
+ */
+async function read(key, fn, payload, quiet = false) {
+  if (store.fresh(key)) {
+    if (!quiet) sync(key, fn, payload, currentPath());
+    return store.doc(key);
+  }
+  for (let i = 0; ; i += 1) {
+    await store.drained(); // 뒤에서 보내는 저장이 닿은 다음에 읽는다
+    const rev = store.revision();
+    const at = api.writeCount();
+    let got;
+    try {
+      got = await api.rpc(fn, payload);
+    } catch (e) {
+      // 인터넷이 안 된다: 낡았더라도 마지막으로 본 것이 있으면 그것을 보여 준다(급할 때 빈 화면보다 낫다)
+      if (e?.code === 'network' && store.doc(key)) return store.doc(key);
+      throw e;
+    }
+    if (store.revision() !== rev && i < 2) continue; // 읽는 사이 이 기기에서 고쳤다: 다시 읽는다
+    store.putDoc(key, got, at);
+    return got;
+  }
+}
+
+const syncing = new Set();
+/** 뒤에서 새로 읽어 사본을 맞춘다. path 화면을 보고 있고 달라졌으면 다시 그린다. */
+function sync(key, fn, payload, path) {
+  if (syncing.has(key)) return;
+  syncing.add(key);
+  inBackground(async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await store.drained();
+      const rev = store.revision();
+      const at = api.writeCount();
+      let now;
+      try {
+        now = await api.rpc(fn, payload);
+      } catch (e) {
+        if (e?.code !== 'not_found') return; // 인터넷이 안 될 때: 마지막으로 본 것을 그대로 보여 준다
+        store.dropDoc(key); // 연결이 끊겼다
+        await routing;
+        if (shown === path && currentPath() === path) await route();
+        return;
+      }
+      if (store.revision() !== rev) continue; // 읽는 사이 이 기기에서 고쳤다: 다시 읽는다
+      const before = JSON.stringify(store.doc(key));
+      store.putDoc(key, now, at);
+      await routing;
+      if (JSON.stringify(now) === before) return;
+      await noSheet();
+      if (shown === path && currentPath() === path) await route({ keepScroll: true, cached: true });
+      return;
+    }
+  }).catch(() => {}).finally(() => {
+    syncing.delete(key);
+  });
+}
+
+/** 보고 있는 화면이 목록이면 사본으로 다시 그린다(뒤에서 보낸 저장이 실패해 되돌렸을 때). 창이 닫힌 다음에 한다. */
+async function redraw() {
+  await routing;
+  await noSheet();
+  if (shown === '/' || (typeof shown === 'string' && shown.startsWith('/p/'))) await route({ keepScroll: true, cached: true });
+}
+
+const personKey = (id) => `p:${id}`;
+
+/** 화면이 쓰는 것: 사본으로 읽기, 사본 고치기, 뒤에서 보내기 */
+const data = {
+  person: (id, quiet) => read(personKey(id), 'person_get', { id }, quiet),
+  connections: (quiet) => read('connections', 'connections', {}, quiet),
+  /** 지금 들고 있는 목록 사본(없으면 null). 서버에 묻지 않는다 */
+  peekPerson: (id) => store.doc(personKey(id)),
+  /** 사본이 없으면 뒤에서 읽어 둔다(넣기 화면이 같은 번호가 있는지 보려고) */
+  warmPerson(id) {
+    if (!store.fresh(personKey(id))) read(personKey(id), 'person_get', { id }, true).catch(() => {});
+  },
+  /** 서버에서 다시 읽어 사본을 맞춘다(뒤에서 넣은 연락처의 id 를 받아 오려고) */
+  syncPerson: (id) => sync(personKey(id), 'person_get', { id }, `/p/${id}`),
+  patchPerson: (id, fn) => store.patchDoc(personKey(id), fn),
+  putPerson: (id, doc) => store.putDoc(personKey(id), doc),
+  drop: (key) => store.dropDoc(key),
+  patchHome(fn) {
+    if (!lastHome?.exists) return;
+    const next = JSON.parse(JSON.stringify(lastHome));
+    fn(next);
+    lastHome = next;
+    store.patchedHome(next);
+  },
+  /**
+   * 화면과 사본은 이미 바꿨다. 서버에는 뒤에서 보낸다.
+   * 실패하면 undo 로 사본을 되돌리고, 보고 있는 목록을 다시 그리고, 무엇이 안 됐는지 알린다.
+   * @returns 서버의 답(실패하면 null)
+   */
+  async later(fn, payload, { undo, failed } = {}) {
+    try {
+      return await inBackground(() => store.later(fn, payload));
+    } catch (e) {
+      if (e?.code === 'not_authenticated') return null; // 로그인이 끝났다. 첫 화면으로 간다
+      undo?.(e);
+      toast(failed ? failed(e) : errorText(e), 6000);
+      redraw();
+      return null;
+    }
+  },
+  redraw,
+};
+
+const ctx = { go, up, cameFrom, login, invite, data, refresh: () => route({ keepScroll: true }) };
 
 /**
  * 화면을 다 그린 다음에 바꿔 끼운다. 불러오는 동안에는 앞 화면이 그대로 있고 위쪽에 진행 표시만 뜬다.
@@ -188,7 +350,8 @@ async function show(view, props = {}, name = currentPath(), scrollY = 0) {
     if (auto) auto.focus({ preventScroll: true });
     else if (changed && !first) focusHeading(page);
   };
-  if (!motionOk() || document.hidden) return swap();
+  // 같은 화면을 다시 그릴 때(뒤에서 새로 읽어 달라졌을 때)는 전환 없이 바로 바꾼다. 전환이 도는 동안에는 누름이 먹히지 않는다.
+  if (!motionOk() || document.hidden || name === shown) return swap();
   document.documentElement.dataset.nav = dir;
   const t = document.startViewTransition(swap);
   // 전환이 건너뛰어져도(다른 전환이 시작됐거나 탭이 숨겨졌을 때) 화면은 이미 바뀌어 있다.
@@ -290,12 +453,19 @@ async function routeInner(y, cached) {
   }
 
   const want = currentPath();
-  const inApp = typeof shown === 'string' && shown.startsWith('/'); // 앱 안의 화면에서 옮겨 왔다
-  const back = want === '/' && inApp && shown !== '/' && homeFresh(); // 다른 화면에서 우리 가족으로: 먼저 보여 주고 뒤에서 읽는다
-  // 우리 가족 화면은 새로 열 때마다 읽는다(위의 두 경우만 빼고). 다른 화면은 들고 있는 것이 낡지 않았거나 그 화면이 수를 쓰지 않으면 그대로 쓴다.
-  const reuse = !token && !!lastHome?.exists && (cached || back || (want !== '/' && inApp && (homeFresh() || !USES_HOME.has(want))));
+  // 들고 있는 첫 화면 정보(이번에 읽었거나 기기에 둔 것)로 바로 그린다.
+  // 사본이 모르는 저장을 한 뒤에는, 그 수를 쓰는 화면만 새로 읽고 기다린다.
+  const reuse = !token && !!lastHome?.exists && (cached || homeFresh() || !USES_HOME.has(want));
   // 링크로 열었으면 첫 화면 정보와 링크 정보를 함께 묻는다(차례로 물으면 두 번 기다린다)
-  const [home, peek] = await Promise.all([reuse ? lastHome : loadHome(), token ? peekInvite(token) : null]);
+  const had = lastHome;
+  const [home, peek] = await Promise.all([
+    reuse ? lastHome : loadHome().catch((e) => {
+      // 인터넷이 안 된다: 낡았더라도 들고 있던 것이 있으면 그것으로 그린다
+      if (e?.code === 'network' && had?.exists && !token) return had;
+      throw e;
+    }),
+    token ? peekInvite(token) : null,
+  ]);
   if (!home.exists) return show(startView, { token, peek, suggested: home.suggested_name }, 'start');
 
   if (token) {
@@ -318,19 +488,13 @@ async function routeInner(y, cached) {
 
   const path = currentPath();
   syncHistory(path);
-  let m;
-  if (path === '/') {
-    await show(homeView, { home }, path, y);
-    if (back && !cached) revalidate();
-    return;
-  }
-  if ((m = /^\/p\/([0-9a-f-]{36})$/.exec(path))) return show(personView, { id: m[1], home }, path, y);
-  if (path === '/add') return show(addView, { home }, path, y);
-  if (path === '/connect') return show(connectView, { home }, path, y);
-  if (path === '/manage') return show(manageView, { home }, path, y);
-  if (path === '/check') return show(checkView, { home }, path, y);
-  if (path === '/prepare') return show(prepareView, { home }, path, y);
-  return go('/', { replace: true });
+  const m = /^\/p\/([0-9a-f-]{36})$/.exec(path);
+  const view = path === '/' ? homeView : m ? personView
+    : { '/add': addView, '/connect': connectView, '/manage': manageView, '/check': checkView, '/prepare': prepareView }[path];
+  if (!view) return go('/', { replace: true });
+  // 들고 있던 것으로 그린다: 우리 가족 화면이면 늘, 다른 화면이면 기기에서 꺼낸 것을 처음 쓸 때 뒤에서 새로 읽는다
+  if (reuse && !cached && (path === '/' || unchecked)) revalidate();
+  await show(view, { home, id: m?.[1], quiet: cached }, path, y);
 }
 
 // ── 받아 주기를 바로 알기 ─────────────────────────────────────────────────────────
@@ -353,15 +517,14 @@ async function watch() {
     return; // 다음에 다시
   }
   if (!now.exists || sig(now) === sig(before) || lastHome !== before) return;
-  if (shown === '/' && document.querySelector('.backdrop')) return; // 창이 열려 있으면 닫힌 뒤에 다시 본다
-  lastHome = now;
-  homeWrites = at;
+  if (shown === '/' && sheetOpen()) return; // 창이 열려 있으면 닫힌 뒤에 다시 본다
+  setHome(now, at);
   if (shown === '/') {
     route({ keepScroll: true, cached: true });
     return;
   }
   const asked = now.requests.find((r) => !before.requests.some((x) => x.id === r.id));
-  const joined = now.people.find((p) => !before.people.some((x) => x.id === p.id));
+  const joined = now.people.find((p) => !before.people.some((x) => x.id === p.id || (!x.id && x.name === p.name)));
   if (asked) toast(`${asked.name}님이 들어오려고 해요. 우리 가족 화면에서 받아 주세요.`);
   else if (joined) toast(`${joined.name}님과 연결됐어요`);
 }
@@ -380,6 +543,7 @@ async function boot() {
   }
   api.onSignedOut(() => {
     lastHome = null;
+    store.wipe(); // 이 기기에 둔 가족의 이름과 번호를 지운다
     route();
   });
   addEventListener('hashchange', () => {
@@ -405,10 +569,20 @@ async function boot() {
   });
 
   api.loadSession();
+  let came = 'none';
   try {
-    await api.finishLoginIfRedirected(); // 로그인에서 막 돌아왔다면 새 세션이 위의 것을 덮어쓴다
+    came = await api.finishLoginIfRedirected(); // 로그인에서 막 돌아왔다면 새 세션이 위의 것을 덮어쓴다
   } catch (e) {
     toast(errorText(e));
+  }
+  // 기기에 둔 사본: 들어와 있으면 꺼내서 바로 그린다. 로그아웃 상태거나 방금 새로 들어왔으면(다른 사람일 수 있다) 지운다.
+  if (!api.getSession() || came === 'signed_in') store.wipe();
+  else {
+    lastHome = store.open();
+    if (lastHome) {
+      homeWrites = api.writeCount();
+      unchecked = true;
+    }
   }
   if (!location.hash) history.replaceState(history.state, '', '#/'); // 주소를 한 모양으로(같은 화면이 히스토리에 두 번 쌓이지 않게)
   await route();

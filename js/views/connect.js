@@ -5,7 +5,7 @@ import { h, fill, clear, icon, run, toast, errorText } from '../ui.js';
 import { inviteUrl } from '../model.js';
 import { backLink, linkSheet } from './forms.js';
 
-export async function connectView(page, { home, up }) {
+export async function connectView(page, { home, up, data }) {
   let open = home.open_links || 0; // 지금 열려 있는 내 링크 수(이 화면에서 만든 것을 더한다)
   const status = h('p', { class: 'note', hidden: !open });
   const sync = () => {
@@ -19,11 +19,16 @@ export async function connectView(page, { home, up }) {
     onclick: () => run(make, async () => {
       let inv;
       try {
-        inv = await api.rpc('invite_create', {});
+        inv = await api.rpc('invite_create', {}, { patched: true });
       } catch (e) {
         toast(errorText(e));
         return;
       }
+      // 우리 가족으로 돌아갔을 때 기다리지 않게, 들고 있는 첫 화면 정보에 바로 더한다
+      data.patchHome((hm) => {
+        hm.open_links = (hm.open_links || 0) + 1;
+      });
+      data.drop('connections');
       open += 1;
       sync();
       linkSheet({ url: inviteUrl(inv.token), from: home.me.name, expiresAt: inv.expires_at });

@@ -7,10 +7,10 @@
 // 같은 일을 두 군데에 두지 않는다(비어 있는 '나'와 '가족'은 준비 카드가 대신한다).
 import * as api from '../api.js';
 import { h, fill, icon, avatar, phrases, sheet, run, toast, fmtDateTime } from '../ui.js';
-import { checkedText, names } from '../model.js';
+import { checkedText, names, toneOf } from '../model.js';
 import { row, addRow } from './forms.js';
 
-export async function homeView(page, { home, refresh }) {
+export async function homeView(page, { home, refresh, data }) {
   const { me, people, requests, waiting, season } = home;
   const openLinks = home.open_links || 0;
   const connected = people.length > 0;
@@ -19,7 +19,7 @@ export async function homeView(page, { home, refresh }) {
   const asking = requests.length
     ? h('section', { class: 'card asks', 'aria-label': '들어오려는 사람' },
       h('ul', { class: 'list' }, requests.map((r) => h('li', null, row({
-        onclick: () => answerSheet(r, refresh), lead: avatar(r.name, 'ask'),
+        onclick: () => answerSheet(r, refresh, data), lead: avatar(r.name, 'ask'),
         title: phrases(`${r.name}님이`, '들어오려고 해요'), sub: `${fmtDateTime(r.at)} · 내 링크를 눌렀어요`, cls: 'ask-row',
       })))))
     : null;
@@ -77,7 +77,10 @@ export async function homeView(page, { home, refresh }) {
     ? h('section', { class: `card checklist ${connected ? 'quiet' : ''}`.trim(), 'aria-label': connected ? '남은 준비' : '시작하기' },
       h('div', { class: 'card-head' },
         h('h2', null, connected ? '남은 준비' : '시작하기'),
-        connected ? null : h('span', { class: 'count' }, h('b', null, String(steps.length - todo.length)), ` / ${steps.length}`)),
+        // 얼마나 왔는지: 세 칸짜리 막대와 숫자
+        connected ? null : h('span', { class: 'count' },
+          h('span', { class: 'meter', 'aria-hidden': 'true' }, steps.map((s) => h('i', { class: s.done ? 'on' : null }))),
+          h('span', null, h('b', null, String(steps.length - todo.length)), ` / ${steps.length}`))),
       h('ol', { class: 'list' }, todo.map((s) => h('li', null, s === now
         ? h('div', { class: 'step-now' },
           h('p', { class: 'row-title step-ask' }, no(s), h('span', null, s.ask)),
@@ -97,11 +100,15 @@ export async function homeView(page, { home, refresh }) {
       h('h2', { class: 'section-title' }, '가족', h('span', { class: 'count' }, ` ${people.length}`)),
       h('div', { class: 'card' },
         h('ul', { class: 'list', 'aria-label': '연결된 가족' },
-          people.map((p) => h('li', null, row({
-            href: `#/p/${p.id}`, lead: avatar(p.name), title: p.name, cls: 'person',
-            sub: p.count ? h('span', { class: p.checked.stale ? 'stale' : null }, checkedText(p.checked)) : '아직 비어 있어요',
-            trail: p.count ? `${p.count}명` : null,
-          }))),
+          people.map((p) => h('li', null, p.id
+            ? row({
+              href: `#/p/${p.id}`, lead: avatar(p.name, toneOf(home, p.id)), title: p.name, cls: 'person',
+              sub: p.count ? h('span', { class: p.checked.stale ? 'stale' : null }, checkedText(p.checked)) : '아직 비어 있어요',
+              trail: p.count ? `${p.count}명` : null,
+            })
+            // 방금 받아 준 사람: 서버에서 목록을 읽어 오는 1~2초 동안 이름부터 보여 준다
+            : h('div', { class: 'row static person joining' }, avatar(p.name),
+              h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, p.name), h('span', { class: 'row-sub' }, '연결하는 중이에요'))))),
           h('li', null, addRow('가족 연결하기', '#/connect', openLinks ? `보낸 링크 ${openLinks}개가 열려 있어요` : '')))))
     : null;
 
@@ -130,9 +137,15 @@ export async function homeView(page, { home, refresh }) {
  * 받아 주기 창. 이 링크로 먼저 들어온 사람이 없으면 받기 / 안 받기 둘,
  * 있으면 함께 보기 / 나하고만 보기 / 안 받기 셋 가운데 고른다(어느 것도 미리 골라 두지 않는다).
  */
-function answerSheet(r, refresh) {
+function answerSheet(r, refresh, data) {
   const answer = (btn, value, done) => run(btn, async () => {
-    await api.rpc('request_answer', { id: r.id, answer: value });
+    // 답은 서버가 받은 다음에 알린다(누구와 서로 보게 되는지가 걸린 일이라). 받고 나면 묻는 줄은 바로 치우고, 새 가족은 뒤에서 읽어 온다.
+    await api.rpc('request_answer', { id: r.id, answer: value }, { patched: true });
+    data.patchHome((hm) => {
+      hm.requests = hm.requests.filter((x) => x.id !== r.id);
+      if (value !== 'no' && !r.connected) hm.people.push({ id: null, name: r.name, count: 0, checked: null });
+    });
+    data.drop('connections');
     s.close();
     toast(done);
     refresh();

@@ -84,7 +84,10 @@ export function initials(name) {
   return (hangul && word.length > 2 ? word.slice(-2) : word.slice(0, 2)).join('');
 }
 
-/** 이름 두 글자를 넣은 동그라미. 사람 줄을 한눈에 구분하게 한다. */
+/**
+ * 이름 두 글자를 넣은 칸. 사람 줄을 한눈에 구분하게 한다.
+ * @param cls 'me'(나), 'lg'(한 사람 화면의 큰 칸), 't1'~'t6'(그 사람의 색. model.js 의 toneOf)
+ */
 export function avatar(name, cls = '') {
   return h('span', { class: `avatar ${cls}`.trim(), 'aria-hidden': 'true' }, initials(name));
 }

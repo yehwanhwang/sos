@@ -1,7 +1,6 @@
 // 급할 때 바로 찾게: 가족이 전화를 안 받으면 사람은 카톡 대화방과 전화 앱을 먼저 연다.
 // 그 두 곳에 들어가는 길을 미리 만들고(대화방 공지, 연락처 저장), 한 번 열어 본다.
-import * as api from '../api.js';
-import { h, fill, icon, run, toast } from '../ui.js';
+import { h, fill, icon, toast, errorText } from '../ui.js';
 import { isKakaoInApp } from '../device.js';
 import { NAME, siteUrl, vcard } from '../model.js';
 import { backLink } from './forms.js';
@@ -18,7 +17,7 @@ function saveContact() {
   }, 1000);
 }
 
-export async function prepareView(page, { up }) {
+export async function prepareView(page, { up, data }) {
   const item = (title, body, ...more) => h('section', { class: 'card pad prep' },
     h('h2', null, title),
     h('p', { class: 'muted' }, body),
@@ -34,11 +33,20 @@ export async function prepareView(page, { up }) {
 
   const done = h('button', {
     class: 'btn tall block', type: 'button',
-    onclick: () => run(done, async () => {
-      await api.rpc('me_update', { prepared: true });
+    onclick: () => {
+      // 화면을 먼저 바꾸고 서버에는 뒤에서 보낸다
+      data.patchHome((hm) => {
+        hm.me.prepared = true;
+      });
       toast('준비됐어요');
       up('/');
-    }),
+      data.later('me_update', { prepared: true }, {
+        failed: (e) => `'다 했어요'를 저장하지 못했어요. 다시 눌러 주세요. ${errorText(e)}`,
+        undo: () => data.patchHome((hm) => {
+          hm.me.prepared = false;
+        }),
+      });
+    },
   }, '다 했어요');
 
   fill(page,
