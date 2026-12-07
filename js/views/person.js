@@ -28,6 +28,17 @@ export async function personView(page, { id, home, up, refresh, data, quiet }) {
         ? h('li', { class: 'list-note' }, `${CONTACT_LIMIT}명이 다 찼어요. 새로 넣으려면 먼저 한 분을 빼 주세요.`)
         : h('li', null, addRow('연락처 넣기', '#/add')));
 
+  // 그 사람과 연결된 가족: 따로 넣지 않아도 이름과 번호가 보인다(서버가 보는 사람과, 이미 목록에 있는 번호는 뺀다)
+  const kin = p.family || [];
+  const family = kin.length
+    ? h('section', { class: 'section' },
+      h('h2', { class: 'section-title' }, '가족', h('span', { class: 'count' }, ` ${kin.length}`)),
+      h('div', { class: 'card' }, h('ul', { class: 'list', 'aria-label': `${p.name}님과 연결된 가족` }, kin.map((f) => familyRow(f, p.is_me)))),
+      h('p', { class: 'fine tag-hint' }, p.is_me
+        ? '연결된 가족은 따로 넣지 않아도 내 목록을 보는 가족에게 보여요.'
+        : `${p.name}님과 연결된 가족이에요.`))
+    : null;
+
   const checked = n ? h('p', { class: `checked ${p.checked.stale ? 'stale' : ''}`.trim() },
     icon(p.checked.stale ? 'info' : 'check'), h('span', null, checkedText(p.checked))) : null;
 
@@ -52,6 +63,7 @@ export async function personView(page, { id, home, up, refresh, data, quiet }) {
         // 부탁 글의 링크는 그 일을 하는 화면으로 바로 간다(넣기, 점검). 받은 사람이 어디를 눌러야 할지 찾지 않게.
         : !n ? askButton(`${p.name}님에게 넣어 달라고 부탁하기`, askAddText(p.name), '#/add')
           : p.checked.stale ? askButton(`${p.name}님에게 확인 부탁하기`, askCheckText(p.name), '#/check') : null),
+    family,
     p.is_me ? logSection(p.log) : null,
     p.is_me ? null : h('p', { class: 'note' }, icon('eye'), h('span', null, `내가 본 기록은 ${p.name}님에게 남아요.`)));
 }
@@ -72,6 +84,17 @@ function contactRow(c, mine, edit) {
       text, h('span', { class: 'edit-mark' }, icon('pencil'), '고치기'))
     // 줄 전체가 전화 링크다. 누르면 전화 앱이 이 번호로 열린다(바로 걸리지는 않는다).
     : h('a', { class: 'contact-main', href: telHref(c.phone), 'aria-label': `${c.name}님께 전화, ${c.tag ? `${c.tag}, ` : ''}${formatPhone(c.phone)}` },
+      text, h('span', { class: 'call' }, icon('phone'), h('span', { class: 'label' }, '전화'))));
+}
+
+/** 연결된 가족 한 줄. 가족의 목록에서는 줄 전체가 전화 링크다. 번호를 아직 안 적은 가족은 이름만 보인다. */
+function familyRow(f, mine) {
+  const text = h('span', { class: 'row-text' },
+    h('span', { class: 'row-title' }, f.name),
+    h('span', { class: 'row-sub' }, f.phone ? h('span', { class: 'num' }, formatPhone(f.phone)) : '전화번호를 아직 안 적었어요'));
+  return h('li', { class: 'kin' }, mine || !f.phone
+    ? h('div', { class: 'contact-main' }, text)
+    : h('a', { class: 'contact-main', href: telHref(f.phone), 'aria-label': `${f.name}님께 전화, 가족, ${formatPhone(f.phone)}` },
       text, h('span', { class: 'call' }, icon('phone'), h('span', { class: 'label' }, '전화'))));
 }
 

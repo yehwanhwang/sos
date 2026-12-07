@@ -3,7 +3,8 @@
 import * as api from '../api.js';
 import { h, fill, icon, avatar, sheet, confirm, run, toast, fmtDay } from '../ui.js';
 import { inviteUrl, untilDay, toneOf } from '../model.js';
-import { backLink, row, addRow, linkSheet, nameSheet } from './forms.js';
+import { backLink, row, addRow, linkSheet, nameSheet, myPhoneSheet } from './forms.js';
+import { formatPhone } from '../phone.js';
 
 /** 확인을 받은 다음 서버 함수를 부르는 버튼 */
 function actionButton(label, cls, ask, fn) {
@@ -31,7 +32,7 @@ export async function manageView(page, { home, refresh, go, up, data, quiet }) {
   const others = (x) => x.members.filter((m) => !m.me);
 
   const rename = () => nameSheet({
-    title: '이름 바꾸기', label: '내 이름', value: me, hint: '연결된 가족 화면에 이 이름으로 보여요.',
+    title: '이름 바꾸기', label: '이름', value: me, hint: '연결된 가족 화면에 이 이름으로 보여요.',
     onSave: async (name, close) => {
       // 이름은 서버가 받은 다음에 바꾼다(받지 않는 이름이면 창 안에서 알린다). 받고 나면 기기의 사본에도 바로 적는다.
       await api.rpc('me_update', { name }, { patched: true });
@@ -41,6 +42,22 @@ export async function manageView(page, { home, refresh, go, up, data, quiet }) {
       });
       data.patchPerson(c.me.id, (doc) => {
         doc.name = now;
+      });
+      data.drop('connections');
+      close();
+      refresh();
+    },
+  });
+
+  const rephone = () => myPhoneSheet({
+    value: c.me.phone || '',
+    onSave: async (number, close) => {
+      await api.rpc('me_update', { phone: number }, { patched: true });
+      data.patchHome((hm) => {
+        hm.me.phone = number;
+      });
+      data.patchPerson(c.me.id, (doc) => {
+        doc.phone = number;
       });
       data.drop('connections');
       close();
@@ -140,7 +157,7 @@ export async function manageView(page, { home, refresh, go, up, data, quiet }) {
   const wipe = actionButton('내 정보 모두 지우기', 'btn text small danger-text',
     {
       title: '내 정보를 모두 지울까요?',
-      body: '내 이름, 비상연락처, 연결, 기록이 모두 지워지고 되돌릴 수 없어요.',
+      body: '이름, 전화번호, 비상연락처, 연결, 기록이 모두 지워지고 되돌릴 수 없어요.',
       confirmLabel: '모두 지우기', danger: true,
     },
     async () => {
@@ -158,7 +175,15 @@ export async function manageView(page, { home, refresh, go, up, data, quiet }) {
   fill(page,
     backLink('우리 가족', '/', up),
     h('header', { class: 'top' }, h('h1', null, '설정')),
-    section('내 이름', 0, [row({ onclick: rename, lead: avatar(me, 'me'), title: me, sub: '가족에게 보이는 이름', trail: '바꾸기' })]),
+    section('나', 0, [
+      row({ onclick: rename, lead: avatar(me, 'me'), title: me, sub: '가족에게 보이는 이름', trail: '바꾸기' }),
+      // 번호 칸을 모르는 옛 서버에서는 줄을 두지 않는다
+      'phone' in c.me ? row({
+        onclick: rephone, lead: tile('phone'), title: '전화번호',
+        sub: c.me.phone ? h('span', { class: 'num' }, formatPhone(c.me.phone)) : '연결된 가족에게 보여요',
+        trail: c.me.phone ? '바꾸기' : '적기',
+      }) : null,
+    ].filter(Boolean)),
     section('연결', c.circles.length,
       c.circles.map((x) => {
         const rest = others(x);

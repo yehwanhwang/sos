@@ -1,7 +1,7 @@
 // 여러 화면에서 쓰는 조각: 뒤로 링크, 목록의 한 줄, 입력 칸, 소속 고르기, 이름 받는 창, 링크 보내는 창.
 import { h, icon, sheet, run, toast, errorText, share, canShare, copyText, flash } from '../ui.js';
 import { TAGS, untilDay, inviteText } from '../model.js';
-import { formatTyping } from '../phone.js';
+import { formatTyping, formatPhone, normalizePhone } from '../phone.js';
 
 let seq = 0;
 
@@ -169,6 +169,39 @@ export function nameSheet({ title, label, value = '', placeholder = '', hint = '
         },
       },
       field(label, input, hint),
+      err,
+      btn),
+    ];
+  });
+}
+
+/** 내 전화번호를 받는 창(처음 적기, 바꾸기). 서버가 받은 다음에 닫는다. */
+export function myPhoneSheet({ value = '', onSave }) {
+  return sheet(value ? '전화번호 바꾸기' : '전화번호 적기', (close) => {
+    const input = phoneInput({ id: `my-phone-${++seq}`, value: formatPhone(value), autocomplete: 'tel', autofocus: true });
+    input.classList.add('big');
+    const err = h('p', { class: 'error', role: 'alert', hidden: true });
+    const btn = h('button', { class: 'btn block', type: 'submit' }, '저장');
+    return [
+      h('form', {
+        class: 'stack', novalidate: true,
+        onsubmit: (e) => {
+          e.preventDefault();
+          err.hidden = true;
+          clearFieldErrors(e.currentTarget);
+          const number = normalizePhone(input.value);
+          if (!number) return fieldError(input, phoneError());
+          return run(btn, async () => {
+            try {
+              await onSave(number, close);
+            } catch (ex) {
+              err.textContent = errorText(ex);
+              err.hidden = false;
+            }
+          });
+        },
+      },
+      field('전화번호', input, '연결된 가족에게 보여요. 가족이 따로 넣지 않아도 돼요.'),
       err,
       btn),
     ];

@@ -1871,3 +1871,13 @@ html[data-nav='back']::view-transition-new(root) {
     animation: none !important;
   }
 }
+
+/* 내 전화번호를 아직 안 적은 사람에게 한 번 묻는 카드 */
+.my-phone {
+  display: grid;
+  gap: 6px;
+}
+
+.my-phone .btn {
+  margin-top: 10px;
+}

@@ -8,12 +8,38 @@
 import * as api from '../api.js';
 import { h, fill, icon, avatar, phrases, sheet, run, toast, fmtDateTime } from '../ui.js';
 import { checkedText, names, toneOf } from '../model.js';
-import { row, addRow } from './forms.js';
+import { row, addRow, myPhoneSheet } from './forms.js';
 
 export async function homeView(page, { home, refresh, data }) {
   const { me, people, requests, waiting, season } = home;
   const openLinks = home.open_links || 0;
   const connected = people.length > 0;
+
+  // ── 내 전화번호(번호 칸이 생기기 전에 들어온 사람만 본다. 새로 들어오는 사람은 이름과 함께 적는다) ──
+  // null 일 때만 묻는다. 칸이 아예 없으면(옛 사본, 옛 서버) 모르는 것이라 묻지 않는다.
+  const phoneCard = me.phone === null
+    ? h('section', { class: 'card pad my-phone', 'aria-label': '전화번호 적기' },
+      h('p', { class: 'row-title' }, '전화번호를 적어 주세요'),
+      h('p', { class: 'row-sub' }, '연결된 가족에게 보여요. 가족이 따로 넣지 않아도 돼요.'),
+      h('button', {
+        class: 'btn block', type: 'button',
+        onclick: () => myPhoneSheet({
+          onSave: async (number, close) => {
+            await api.rpc('me_update', { phone: number }, { patched: true });
+            data.patchHome((hm) => {
+              hm.me.phone = number;
+            });
+            data.patchPerson(me.id, (doc) => {
+              doc.phone = number;
+            });
+            data.drop('connections');
+            close();
+            toast('전화번호를 적었어요');
+            refresh();
+          },
+        }),
+      }, '전화번호 적기'))
+    : null;
 
   // ── 받아 줄 사람(내 링크를 누른 사람) ──
   const asking = requests.length
@@ -129,7 +155,7 @@ export async function homeView(page, { home, refresh, data }) {
         connected ? h('p', { class: 'sub' }, '연락이 안 되는 가족을 누르세요') : null),
       h('a', { class: 'chip-btn', href: '#/manage' }, '설정')),
     asking,
-    connected ? [checkCard, family, waitingCard, mine, setup] : [waitingCard, checkCard, setup, mine]);
+    connected ? [checkCard, family, phoneCard, waitingCard, mine, setup] : [phoneCard, waitingCard, checkCard, setup, mine]);
 }
 
 
@@ -167,7 +193,7 @@ function answerSheet(r, refresh, data) {
       h('p', { class: 'muted' }, `이 링크로 먼저 들어온 사람: ${r.with.join(', ')}`),
       h('ul', { class: 'list in-sheet choices' },
         choice('together', `${names(r.with)}님과 함께 보기`, `${r.name}님과 ${names(r.with)}님도 서로의 목록을 봐요`, `${r.name}님을 받았어요`),
-        r.connected ? null : choice('alone', '나하고만 보기', `${r.name}님은 나만 봐요`, `${r.name}님을 받았어요`),
+        r.connected ? null : choice('alone', '나하고만 보기', `${r.name}님은 내 목록만 봐요`, `${r.name}님을 받았어요`),
         choice('no', '안 받기', `${r.name}님은 아무것도 못 봐요`, '받지 않았어요')),
     ];
   });

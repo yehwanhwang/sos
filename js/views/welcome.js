@@ -7,7 +7,8 @@
 import * as api from '../api.js';
 import { h, fill, icon, run, toast, errorText } from '../ui.js';
 import { NAME } from '../model.js';
-import { field } from './forms.js';
+import { field, fieldError, clearFieldErrors, phoneError, phoneInput } from './forms.js';
+import { normalizePhone } from '../phone.js';
 
 export async function peekInvite(token) {
   try {
@@ -77,6 +78,8 @@ export async function startView(page, { token, peek, suggested, invite, go }) {
     class: 'input big', id: 'my-name', name: 'name', value: suggested || '', maxlength: 20,
     autocomplete: 'name', required: true, autofocus: !suggested,
   });
+  const phone = phoneInput({ id: 'my-phone', name: 'tel', autocomplete: 'tel', required: true });
+  phone.classList.add('big');
   const err = h('p', { class: 'error', role: 'alert', hidden: true });
   const submit = h('button', { class: 'btn block', type: 'submit' }, '시작하기');
   const form = h('form', {
@@ -84,9 +87,13 @@ export async function startView(page, { token, peek, suggested, invite, go }) {
     onsubmit: (e) => {
       e.preventDefault();
       err.hidden = true;
-      run(submit, async () => {
+      clearFieldErrors(e.currentTarget);
+      if (!name.value.trim()) return fieldError(name, '이름을 넣어 주세요.');
+      const number = normalizePhone(phone.value);
+      if (!number) return fieldError(phone, phoneError());
+      return run(submit, async () => {
         try {
-          await api.rpc('account_create', { name: name.value });
+          await api.rpc('account_create', { name: name.value, phone: number });
         } catch (ex) {
           err.textContent = errorText(ex);
           err.hidden = false;
@@ -107,14 +114,15 @@ export async function startView(page, { token, peek, suggested, invite, go }) {
       });
     },
   },
-  field('내 이름', name, '예: 김영숙. 나중에 바꿀 수 있어요.'),
+  field('이름', name, '예: 김영숙. 나중에 바꿀 수 있어요.'),
+  field('전화번호', phone, '가족 화면에 보여요.'),
   err,
   submit);
 
   fill(page,
     h('header', { class: 'top' },
-      h('h1', null, '가족에게 보일 이름을 정해 주세요'),
-      h('p', { class: 'sub' }, canJoin ? `이 이름으로 ${peek.from}님에게 받아 달라고 물어봐요.` : '연결된 가족 화면에 이 이름으로 보여요.')),
+      h('h1', null, '이름과 전화번호를 적어 주세요'),
+      h('p', { class: 'sub' }, canJoin ? `이 이름으로 ${peek.from}님에게 받아 달라고 물어봐요.` : '연결된 가족 화면에 이 이름과 번호가 보여요.')),
     // 열린 링크는 위 한 줄로 충분하다(앞 화면에서 이미 봤다). 닫힌 링크만 알려 준다.
     peek && peek.status !== 'open' ? closedCard(peek) : null,
     h('div', { class: 'card pad' }, form));
@@ -150,7 +158,7 @@ export async function joinView(page, { token, peek, invite, go }) {
     h('header', { class: 'top' },
       h('h1', null, `${peek.from}님이 보낸 링크예요`),
       h('p', { class: 'sub' }, `들어가면 ${peek.from}님에게 받아 달라고 물어봐요. 받아 주면 서로의 비상연락처를 봐요.`)),
-    h('p', { class: 'note' }, icon('eye'), h('span', null, '서로 볼 수 있는 것은 비상연락처뿐이에요. 내 목록은 나만 고쳐요.')),
+    h('p', { class: 'note' }, icon('eye'), h('span', null, '서로 보는 것은 비상연락처와 연결된 가족의 이름, 번호예요. 내 목록은 나만 고쳐요.')),
     h('div', { class: 'stack' },
       yes,
       h('button', { class: 'btn soft block', type: 'button', onclick: done }, '들어가지 않기')));
