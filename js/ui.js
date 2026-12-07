@@ -374,3 +374,20 @@ export function errorText(e) {
   const code = e?.code || e?.message || '';
   return MESSAGES[code] || MESSAGES.server_error;
 }
+
+// ── 키보드 ──
+// 키보드가 올라오면 아래에 붙은 창(이름 바꾸기, 연락처 고치기)의 입력 칸이 가려진다.
+// 안드로이드 크롬은 viewport 의 interactive-widget=resizes-content 로 화면 자체가 줄어든다.
+// 그렇지 않은 브라우저(아이폰 사파리, 삼성 인터넷)는 보이는 영역(visualViewport)이 줄어든 만큼을 --kb 에 적어 창을 올린다.
+const vv = globalThis.visualViewport;
+if (vv) {
+  const lift = () => {
+    const hidden = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    document.documentElement.style.setProperty('--kb', `${hidden < 60 ? 0 : hidden}px`); // 주소 표시줄이 접히는 정도는 무시한다
+    // 적고 있는 칸이 창 안에서 보이게
+    const el = document.activeElement;
+    if (hidden >= 60 && el instanceof HTMLElement && el.closest('.sheet')) el.scrollIntoView({ block: 'nearest' });
+  };
+  vv.addEventListener('resize', lift);
+  vv.addEventListener('scroll', lift);
+}

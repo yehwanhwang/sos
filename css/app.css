@@ -1568,6 +1568,8 @@ body.busy::after {
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  /* 키보드가 올라오면 창을 그 위로 올린다(--kb: ui.js 가 키보드에 가려진 높이를 적는다) */
+  padding-bottom: var(--kb, 0px);
   background: var(--scrim);
   animation: fade 0.22s ease-out;
 }
@@ -1576,7 +1578,7 @@ body.busy::after {
   position: relative;
   width: 100%;
   max-width: 32.5rem;
-  max-height: 92dvh;
+  max-height: calc(92dvh - var(--kb, 0px));
   overflow: auto;
   padding: 26px 20px calc(var(--safe-b) + 24px);
   border-radius: 28px 28px 0 0;
